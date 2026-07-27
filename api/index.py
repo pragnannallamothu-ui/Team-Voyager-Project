@@ -44,9 +44,11 @@ US_NAMES = ["Emma Smith", "Liam Johnson", "Olivia Williams", "Noah Brown", "Soph
             "Jackson Miller", "Ava Davis", "Lucas Garcia", "Isabella Rodriguez", "Ethan Wilson"]
 
 @app.route('/')
+@app.route('/landing')
+@app.route('/dashboard')
 @app.route('/index')
 def index():
-    """Renders the single-page Glassmorphic Clinical Dashboard front-end configuration."""
+    """Renders the single-page Glassmorphic Clinical Dashboard & Landing Page front-end."""
     return render_template(
         'index.html',
         supabase_url=SUPABASE_URL,
@@ -354,6 +356,63 @@ def handle_dosage():
         return jsonify({"error": str(e), "status": "malformed_dosage_execution"}), 500
 
 
+@app.route('/api/doctor', methods=['POST'])
+def handle_doctor():
+    """
+    Recommends primary and alternative medical specialists based on injury/symptom location
+    and doctor availability status.
+    """
+    try:
+        data = request.json or {}
+        body_region = data.get("body_region", "General")
+        symptoms = data.get("symptoms", "")
+        primary_available = data.get("primary_available", True)
+
+        if not body_region and not symptoms:
+            return jsonify({"error": "Missing baseline parameters: body_region or symptoms are required."}), 400
+
+        if not client:
+            return jsonify(generate_mock_doctor(body_region, symptoms, primary_available))
+
+        prompt_text = f"""
+        You are an expert medical triage coordinator and specialist matching system in a US hospital network.
+        A patient has reported the following details:
+        - Injury/Symptom Location (Body Region): {body_region}
+        - Description of Injury/Symptoms: {symptoms}
+        - Primary Specialist Is Currently Available: {primary_available}
+
+        Tasks:
+        1. Identify the primary recommended medical specialist/doctor type (e.g., Cardiologist, Orthopedic Surgeon, Neurologist, Dermatologist, Otolaryngologist/ENT, Gastroenterologist, Pulmonologist, etc.).
+        2. State the primary specialist's availability status based on input ("Available" or "Unavailable - On Call / High Capacity").
+        3. If the primary specialist is unavailable (or as alternative backup options), provide 2-3 specific alternative doctor types or medical disciplines (e.g., Urgent Care Physician, General Practitioner, Internal Medicine Specialist, Emergency Medicine Physician, Telehealth Consultant).
+        4. Provide clinical rationale explaining why these specialists were selected for this body region and symptom profile.
+        5. Include actionable advice for the patient on next steps (e.g., ER visit vs scheduled consultation).
+        6. Return ONLY raw JSON matching the target output schema.
+
+        Output Target Schema:
+        {{
+          "primary_specialist": "string",
+          "primary_availability": "Available" or "Unavailable",
+          "alternative_doctors": ["string"],
+          "clinical_rationale": "string",
+          "recommended_action": "string"
+        }}
+        """
+
+        completion = client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            messages=[{"role": "user", "content": prompt_text}],
+            response_format={"type": "json_object"},
+            temperature=0.2
+        )
+
+        parsed_doctor = json.loads(completion.choices[0].message.content)
+        return jsonify(parsed_doctor)
+
+    except Exception as e:
+        return jsonify({"error": str(e), "status": "malformed_doctor_execution"}), 500
+
+
 def generate_mock_triage(patients, inventory):
     """Resilient computational fallback function producing high-fidelity structural mock data."""
     queue = []
@@ -569,6 +628,85 @@ def generate_mock_dosage(age, weight, weight_unit, severity, medication, strengt
         "max_daily_limit": max_daily,
         "clinical_notes": notes,
         "safety_warnings": warnings
+    }
+
+def generate_mock_doctor(body_region, symptoms, primary_available):
+    """Fallback doctor recommendation generator based on body region mapping."""
+    region_lower = (body_region or "").lower()
+    sym_lower = (symptoms or "").lower()
+
+    if "chest" in region_lower or "heart" in region_lower or "cardio" in sym_lower:
+        primary = "Cardiologist / Cardiovascular Specialist"
+        alts = [
+            "Emergency Medicine Physician (Immediate ER evaluation if acute)",
+            "Internal Medicine Specialist",
+            "Urgent Care Attending Physician"
+        ]
+        rationale = "Symptoms localized to the thoracic/chest region carry potential cardiac or pulmonary risk factors requiring targeted cardiovascular assessment."
+        action = "If experiencing chest tightness or severe pressure, proceed immediately to the nearest Emergency Department."
+    elif "head" in region_lower or "brain" in region_lower or "neuro" in sym_lower:
+        primary = "Neurologist / Neurosurgeon"
+        alts = [
+            "Emergency Medicine Specialist (for acute trauma or sudden neurological deficits)",
+            "General Practitioner / Primary Care Physician",
+            "Urgent Care Clinician"
+        ]
+        rationale = "Cranial and central nervous system complaints require neurological evaluation to rule out concussion, intracranial pressure, or vascular events."
+        action = "Schedule an urgent consultation or visit ER if accompanied by confusion, severe headache, or numbness."
+    elif "bone" in region_lower or "joint" in region_lower or "limb" in region_lower or "arm" in region_lower or "leg" in region_lower or "ankle" in region_lower:
+        primary = "Orthopedic Specialist / Orthopedic Surgeon"
+        alts = [
+            "Sports Medicine Physician",
+            "Physical Medicine & Rehabilitation Specialist (PM&R)",
+            "Urgent Care Physician (for initial X-ray & splinting)"
+        ]
+        rationale = "Musculoskeletal injuries located in extremities or joints require orthopedic imaging and structural stability assessment."
+        action = "Immobilize the affected area, apply ice, and seek urgent care or orthopedic evaluation."
+    elif "skin" in region_lower or "wound" in region_lower or "dermatology" in region_lower or "burn" in sym_lower:
+        primary = "Dermatologist / Wound Care Specialist"
+        alts = [
+            "General Surgeon (for complex wound debridement)",
+            "Primary Care Physician",
+            "Urgent Care Practitioner"
+        ]
+        rationale = "Cutaneous lacerations, thermal/chemical burns, and skin tissue degradation require specialized dermatological or wound management."
+        action = "Keep wound clean and dry. Seek wound care or urgent care evaluation if signs of infection appear."
+    elif "abdomen" in region_lower or "stomach" in region_lower or "gastro" in sym_lower:
+        primary = "Gastroenterologist"
+        alts = [
+            "General Surgeon (for acute abdominal emergency screening)",
+            "Internal Medicine Physician",
+            "Urgent Care Doctor"
+        ]
+        rationale = "Abdominal and gastrointestinal symptoms require specialized digestive system profiling."
+        action = "Avoid solid foods if nauseated and seek medical consultation."
+    elif "ear" in region_lower or "nose" in region_lower or "throat" in region_lower or "ent" in region_lower:
+        primary = "Otolaryngologist (ENT Specialist)"
+        alts = [
+            "General Practitioner / PCP",
+            "Urgent Care Clinician",
+            "Telehealth Medical Consultant"
+        ]
+        rationale = "Upper respiratory, auditory, and nasopharyngeal issues are best managed by an ENT specialist."
+        action = "Consult primary care or ENT clinic for targeted examination."
+    else:
+        primary = "General Practitioner / Family Medicine Physician"
+        alts = [
+            "Internal Medicine Specialist",
+            "Urgent Care Attending Physician",
+            "Virtual Care / Telehealth Physician"
+        ]
+        rationale = "General systemic or non-localized symptoms are best addressed first by primary care for broad triage."
+        action = "Schedule a routine or same-day consultation with a primary care practitioner."
+
+    status = "Available" if primary_available else "Unavailable - High Patient Volume / On Call"
+
+    return {
+        "primary_specialist": primary,
+        "primary_availability": status,
+        "alternative_doctors": alts,
+        "clinical_rationale": rationale,
+        "recommended_action": action
     }
 
 if __name__ == '__main__':
