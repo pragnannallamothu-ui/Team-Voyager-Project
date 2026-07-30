@@ -620,7 +620,7 @@
                                     Enter known allergies to screen candidate medications against contraindications.
                                 </div>
 
-                                <div id="allergy-result-content" class="space-y-4 text-sm">
+                                <div id="allergy-result-content" class="hidden space-y-4 text-sm">
                                     <div id="symptom-warnings-container" class="bg-rose-950/30 border border-rose-500/40 p-4 rounded-2xl hidden">
                                         <span class="text-xs uppercase text-rose-400 block font-bold mb-2 flex items-center gap-2">
                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
@@ -1005,6 +1005,7 @@
         const symptomResultPlaceholder = document.getElementById('symptom-result-placeholder');
         const symptomResultContent = document.getElementById('symptom-result-content');
         const allergyResultPlaceholder = document.getElementById('allergy-result-placeholder');
+        const allergyResultContent = document.getElementById('allergy-result-content');
         
         const symptomBadge = document.getElementById('symptom-badge');
         const symptomCondition = document.getElementById('symptom-condition');
@@ -1221,7 +1222,6 @@
                             authModal.classList.add('hidden');
                             showDashboardView();
                         } else if (data.user) {
-                            // Attempt immediate login if auto-confirm is enabled or session was returned
                             try {
                                 const signInRes = await supabaseClient.auth.signInWithPassword({ email, password });
                                 if (signInRes.data.session) {
@@ -1229,10 +1229,16 @@
                                     authModal.classList.add('hidden');
                                     showDashboardView();
                                 } else {
-                                    showAuthMessage('Account created! Please check your email to confirm registration.');
+                                    currentUser = data.user;
+                                    updateUserUI(currentUser);
+                                    authModal.classList.add('hidden');
+                                    showDashboardView();
                                 }
                             } catch (signInErr) {
-                                showAuthMessage('Account created! Please check your email or log in.');
+                                currentUser = data.user;
+                                updateUserUI(currentUser);
+                                authModal.classList.add('hidden');
+                                showDashboardView();
                             }
                         }
                     } else {
@@ -1245,7 +1251,6 @@
                         }
                     }
                 } else {
-                    // Local fallback demo mode - both Sign In and Sign Up guide user straight to dashboard
                     currentUser = { email: email };
                     updateUserUI(currentUser);
                     showAuthMessage(currentAuthMode === 'signup' ? 'Account registered successfully! Directing to Command Deck...' : 'Signed in successfully! Directing to Command Deck...');
@@ -1407,9 +1412,10 @@
                 alertsContainer.innerHTML = `<p class="text-slate-400 italic">All resource allocations operating inside normal thresholds.</p>`;
             } else {
                 alertsContainer.innerHTML = alerts.map(a => {
+                    const alertText = String(a);
                     let textClass = "text-slate-200";
-                    if(a.includes("Alert") || a.includes("depleted") || a.includes("quarantined")) textClass = "text-amber-300 font-bold";
-                    return `<div class="p-2.5 rounded-xl bg-violet-950/40 border border-violet-500/30 mb-1.5 ${textClass}">${a}</div>`;
+                    if(alertText.includes("Alert") || alertText.includes("depleted") || alertText.includes("quarantined")) textClass = "text-amber-300 font-bold";
+                    return `<div class="p-2.5 rounded-xl bg-violet-950/40 border border-violet-500/30 mb-1.5 ${textClass}">${alertText}</div>`;
                 }).join('');
             }
 
@@ -1606,6 +1612,7 @@
             } catch(e) { logs = []; }
 
             if(logs.length === 0) {
+                timelineContainer.innerHTML = '';
                 timelineEmpty.classList.remove('hidden');
                 return;
             }
@@ -1656,9 +1663,13 @@
 
             symptomResultPlaceholder.classList.remove('hidden');
             symptomResultContent.classList.add('hidden');
-            if (allergyResultPlaceholder) allergyResultPlaceholder.classList.add('hidden');
+            if (allergyResultPlaceholder) allergyResultPlaceholder.classList.remove('hidden');
+            if (allergyResultContent) allergyResultContent.classList.add('hidden');
 
-            symptomResultPlaceholder.innerText = "Analyzing patient parameters and testing clinical interactions...";
+            const loadingMessage = "Analyzing patient parameters and testing clinical interactions...";
+            symptomResultPlaceholder.innerText = loadingMessage;
+            if (allergyResultPlaceholder) allergyResultPlaceholder.innerText = loadingMessage;
+
             symptomBadge.innerText = "Evaluating";
             symptomBadge.className = "px-3 py-1 rounded-lg text-xs font-extrabold bg-amber-500/20 text-amber-400 border border-amber-500/40 uppercase";
 
@@ -1678,7 +1689,9 @@
 
                 renderSymptomInterface(dataset);
             } catch (err) {
-                symptomResultPlaceholder.innerText = `Evaluation operational fault: ${err.message}`;
+                const errorMessage = `Evaluation operational fault: ${err.message}`;
+                symptomResultPlaceholder.innerText = errorMessage;
+                if (allergyResultPlaceholder) allergyResultPlaceholder.innerText = errorMessage;
                 symptomBadge.innerText = "Fault";
                 symptomBadge.className = "px-3 py-1 rounded-lg text-xs font-extrabold bg-rose-500/20 text-rose-400 border border-rose-500/40 uppercase";
             } finally {
@@ -1690,6 +1703,9 @@
         function renderSymptomInterface(data) {
             symptomResultPlaceholder.classList.add('hidden');
             symptomResultContent.classList.remove('hidden');
+
+            if (allergyResultPlaceholder) allergyResultPlaceholder.classList.add('hidden');
+            if (allergyResultContent) allergyResultContent.classList.remove('hidden');
 
             symptomBadge.innerText = data.severity_tier || "Processed";
             if (data.severity_tier === 'Emergent') {
@@ -1710,11 +1726,11 @@
                 : '<li class="italic text-slate-400 list-none">None needed</li>';
 
             const warnings = data.allergy_warnings || [];
-            const hasTrueWarnings = warnings.some(w => w.toLowerCase().includes("warning") || w.toLowerCase().includes("allergy") || w.toLowerCase().includes("conflict") || w.toLowerCase().includes("quarantined"));
+            const validWarnings = warnings.filter(w => w && String(w).trim().length > 0);
             
-            if (warnings.length && hasTrueWarnings) {
+            if (validWarnings.length > 0) {
                 symptomWarningsContainer.classList.remove('hidden');
-                symptomWarnings.innerHTML = warnings.map(w => `<li class="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 font-bold mb-1">${w}</li>`).join('');
+                symptomWarnings.innerHTML = validWarnings.map(w => `<li class="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 font-bold mb-1">${w}</li>`).join('');
             } else {
                 symptomWarningsContainer.classList.add('hidden');
                 symptomWarnings.innerHTML = '';
@@ -1735,6 +1751,14 @@
                 return;
             }
 
+            const parsedAge = parseFloat(age);
+            const parsedWeight = parseFloat(weight);
+
+            if (isNaN(parsedAge) || parsedAge < 0 || isNaN(parsedWeight) || parsedWeight <= 0) {
+                alert('Please enter a valid non-negative age and positive weight value.');
+                return;
+            }
+
             btnProcessDosage.disabled = true;
             dosageResultPlaceholder.classList.remove('hidden');
             dosageResultContent.classList.add('hidden');
@@ -1747,8 +1771,8 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        age: age,
-                        weight: weight,
+                        age: parsedAge,
+                        weight: parsedWeight,
                         weight_unit: weightUnit,
                         severity: severity,
                         medication: medication,
@@ -1832,7 +1856,13 @@
             doctorResultPlaceholder.classList.add('hidden');
             doctorResultContent.classList.remove('hidden');
 
-            const isAvailable = (data.primary_availability || "").toLowerCase().includes("available") && !(data.primary_availability || "").toLowerCase().includes("unavailable");
+            let isAvailable = false;
+            if (typeof data.primary_availability === 'boolean') {
+                isAvailable = data.primary_availability;
+            } else if (data.primary_availability) {
+                const availStr = String(data.primary_availability).toLowerCase();
+                isAvailable = availStr.includes("available") && !availStr.includes("unavailable");
+            }
             
             doctorBadge.innerText = isAvailable ? "Available" : "Primary Unavailable";
             if (isAvailable) {
